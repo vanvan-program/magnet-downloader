@@ -21,8 +21,7 @@ import (
 )
 
 // Version is the core version reported to clients. Overridable via -ldflags.
-var Version = "1.0.0"
-
+var Version = "1.1.0"
 const maxTorrentFileBytes = 50 << 20 // 50 MiB safety cap for .torrent files
 
 type app struct {

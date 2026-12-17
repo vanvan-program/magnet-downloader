@@ -4,5 +4,5 @@
 /// Android versionCode 一定递增，可以覆盖升级。
 library;
 
-const String appVersion = '1.0.0';
-const int appBuild = 10000;
+const String appVersion = '1.1.0';
+const int appBuild = 10100;

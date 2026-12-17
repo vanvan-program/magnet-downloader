@@ -9,6 +9,33 @@
 版本号由 `scripts/bump_version.py` 维护，Android 构建号按
 `主 * 10000 + 次 * 100 + 修订` 自动计算，保证覆盖升级时版本号一定递增。
 
+## [1.1.0] - 2026-12-17
+
+### 新增
+
+- 任务卡片显示预计剩余时间（ETA），菜单新增「复制磁力链接」。
+- 设置页新增 HTTP / SOCKS5 代理地址、元数据解析超时（15–600 秒）配置，桌面端新增下载目录文件夹选择按钮，并标注网络设置项重启生效提示。
+- 首页顶部下载提示横幅支持手动关闭并记住偏好。
+- Go 核心新增 SQLite 分片完成状态持久化（`piece_completion`），大幅加快大体积任务重启恢复速度。
+- Go 核心新增原地重试接口（`RetryTask`）与按文件路径直接读取 `.torrent` 接口（`AddTorrentPath`），避免大种子 Base64 膨胀与 Android Binder 1MB 限制。
+- Android 前台服务通知栏实时显示活跃任务数与下载/上传速度。
+
+### 变更
+
+- Windows 端 FFI 调用移至常驻后台 Worker Isolate，避免阻塞 UI 渲染线程。
+- 剪贴板磁链检测改为在应用回到前台时触发，消除 Android 12+ 频繁弹出系统剪贴板隐私提示的问题。
+- 优化任务轮询策略（活跃 1 秒 / 空闲 5 秒退避 + 原始响应去重）并将配置状态与任务进度通知解耦，减少无谓整树重建与耗电。
+- 应用退出时优雅调用核心 `Shutdown()` 刷盘，避免丢失最后数秒下载进度。
+- Android `CoreService` 改为 `START_NOT_STICKY` 并移除未使用的 `WAKE_LOCK` 权限。
+
+### 修复
+
+- 修复做种达到限制转为已完成时未释放 Torrent 句柄与未清零速率的问题。
+- 将 `Tick()` 中的引擎释放、文件清理与 SQLite 写入移出全局互斥锁，避免阻塞 UI 轮询与操作。
+- 修复重启恢复任务时丢失磁链 `Trackers`、`WebSeeds` 与 `Peers` 的问题。
+- 修复原生桥接异常时手动拼接 JSON 可能产生非法格式的问题，以及 Android `openFolder` 提前覆盖全局 `StrictMode` 的问题。
+- 修复 Release 工作流中 Android SDK 安装因 `setup-android@v3` 拉取废弃 `tools` 包失败的问题。
+
 ## [1.0.0] - 2026-12-17
 
 首个公开版本，支持 Windows 与 Android。
