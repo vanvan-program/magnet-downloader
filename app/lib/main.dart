@@ -6,6 +6,7 @@ import 'src/app_state.dart';
 import 'src/core_api.dart';
 import 'src/models.dart';
 import 'src/ui/home_page.dart';
+import 'src/ui/theme.dart';
 
 void main(List<String> args) {
   WidgetsFlutterBinding.ensureInitialized();
@@ -63,7 +64,6 @@ class _MagnetAppState extends State<MagnetApp> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    const seed = Color(0xFF2F6FED);
     return ValueListenableBuilder<AppConfig>(
       valueListenable: widget.state.configNotifier,
       builder: (context, cfg, _) {
@@ -71,16 +71,8 @@ class _MagnetAppState extends State<MagnetApp> with WidgetsBindingObserver {
           title: 'YukiDL',
           debugShowCheckedModeBanner: false,
           themeMode: _mode(cfg.theme),
-          theme: ThemeData(
-            colorScheme: ColorScheme.fromSeed(seedColor: seed),
-            useMaterial3: true,
-            visualDensity: VisualDensity.adaptivePlatformDensity,
-          ),
-          darkTheme: ThemeData(
-            colorScheme: ColorScheme.fromSeed(seedColor: seed, brightness: Brightness.dark),
-            useMaterial3: true,
-            visualDensity: VisualDensity.adaptivePlatformDensity,
-          ),
+          theme: AppTheme.light(),
+          darkTheme: AppTheme.dark(),
           home: HomePage(state: widget.state),
         );
       },

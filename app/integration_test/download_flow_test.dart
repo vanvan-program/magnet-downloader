@@ -66,12 +66,10 @@ void main() {
 
     expect(find.text('还没有下载任务'), findsOneWidget);
 
-    // 1. Add the magnet through the dialog.
-    await tester.tap(find.text('添加磁链'));
-    await tester.pump(const Duration(milliseconds: 400));
+    // 1. Add the magnet through the always-visible top omni-bar.
     await tester.enterText(find.byType(TextField).first, magnet);
-    await tester.pump(const Duration(milliseconds: 100));
-    await tester.tap(find.widgetWithText(FilledButton, '添加'));
+    await tester.pump(const Duration(milliseconds: 150));
+    await tester.tap(find.text('添加'));
     await tester.pump(const Duration(milliseconds: 500));
 
     Future<bool> waitFor(Finder finder, Duration timeout) async {
@@ -83,17 +81,14 @@ void main() {
       return false;
     }
 
-    // 2. Wait for metadata (pending state shows the "选择文件" button).
+    // 2. Wait for metadata (detail panel opens automatically and shows "开始下载").
     expect(
-      await waitFor(find.text('选择文件'), const Duration(seconds: 30)),
+      await waitFor(find.text('开始下载'), const Duration(seconds: 30)),
       isTrue,
       reason: 'metadata was not received; tasks=${state.tasks.map((t) => t.status).toList()}',
     );
 
-    // 3. Pick files and start downloading.
-    await tester.tap(find.text('选择文件'));
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('开始下载'), findsOneWidget);
+    // 3. Confirm selection and start downloading.
     await tester.tap(find.text('开始下载'));
     await tester.pump(const Duration(milliseconds: 500));
 
@@ -130,17 +125,8 @@ void main() {
       reason: 'status chip did not show 已完成; tasks=${state.tasks.map((t) => t.status).toList()}',
     );
 
-    // 7. The file list stays reachable after download started/finished.
-    await tester.tap(find.byIcon(Icons.more_vert_rounded).first);
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('查看文件'), findsOneWidget);
-    await tester.tap(find.text('查看文件'));
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('文件列表'), findsOneWidget);
+    // 7. The file list stays visible inside the right-hand detail panel.
     expect(find.text('yuki_payload.bin'), findsWidgets);
-    await tester.tap(find.text('关闭'));
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('文件列表'), findsNothing);
 
     await tester.pumpWidget(const SizedBox());
     try {
@@ -214,23 +200,18 @@ void main() {
       return false;
     }
 
-    // 1. Add the magnet via the dialog and wait for metadata.
-    await tester.tap(find.text('添加磁链'));
-    await tester.pump(const Duration(milliseconds: 400));
+    // 1. Add the magnet via the top omni-bar and wait for metadata.
     await tester.enterText(find.byType(TextField).first, magnet);
-    await tester.pump(const Duration(milliseconds: 100));
-    await tester.tap(find.widgetWithText(FilledButton, '添加'));
+    await tester.pump(const Duration(milliseconds: 150));
+    await tester.tap(find.text('添加'));
     await tester.pump(const Duration(milliseconds: 500));
-    expect(await waitFor(find.text('选择文件'), const Duration(seconds: 30)), isTrue);
+    expect(await waitFor(find.text('开始下载'), const Duration(seconds: 30)), isTrue);
 
-    // 2. Select only a.bin and download it.
-    await tester.tap(find.text('选择文件'));
-    await tester.pump(const Duration(milliseconds: 400));
+    // 2. Uncheck b.bin in the detail panel file tree and download only a.bin.
     expect(find.text('a.bin'), findsWidgets);
     expect(find.text('b.bin'), findsWidgets);
-    // Uncheck b.bin (second row).
-    await tester.tap(find.byType(Checkbox).at(1));
-    await tester.pump(const Duration(milliseconds: 150));
+    await tester.tap(find.text('b.bin').first);
+    await tester.pump(const Duration(milliseconds: 200));
     await tester.tap(find.text('开始下载'));
     await tester.pump(const Duration(milliseconds: 500));
     expect(await waitStatus('done', const Duration(seconds: 60)), isTrue, reason: 'first download did not finish');
@@ -241,23 +222,12 @@ void main() {
     expect(listEquals(outA.readAsBytesSync(), payloadA), isTrue);
     expect(outB.existsSync(), isFalse, reason: 'unselected b.bin must not be left behind');
 
-    // 3. Open the file list of the finished task, tick b.bin and download it.
-    await tester.tap(find.byIcon(Icons.more_vert_rounded).first);
-    await tester.pump(const Duration(milliseconds: 400));
-    await tester.tap(find.text('查看文件'));
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('文件列表'), findsOneWidget);
-    expect(find.text('下载所选文件'), findsOneWidget);
-    // Tick b.bin (second checkbox in the live file list).
-    await tester.tap(find.byType(Checkbox).at(1));
-    await tester.pump(const Duration(milliseconds: 150));
-    await tester.tap(find.text('下载所选文件'));
-    final closeDeadline = DateTime.now().add(const Duration(seconds: 10));
-    while (DateTime.now().isBefore(closeDeadline)) {
-      await tester.pump(const Duration(milliseconds: 250));
-      if (find.text('文件列表').evaluate().isEmpty) break;
-    }
-    expect(find.text('文件列表'), findsNothing, reason: 'dialog should close after applying');
+    // 3. Re-tick b.bin inside the detail panel file tree and download it.
+    await tester.tap(find.text('b.bin').first);
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('下载所选'), findsOneWidget);
+    await tester.tap(find.text('下载所选'));
+    await tester.pump(const Duration(milliseconds: 500));
 
     // Wait until b.bin is complete (status goes downloading -> done).
     final end = DateTime.now().add(const Duration(seconds: 60));

@@ -21,6 +21,12 @@ class AppState extends ChangeNotifier {
   List<TaskItem> tasks = [];
   AppConfig config = AppConfig.defaults();
 
+  /// Recent 60-second global download speed samples (bytes/s) for the header sparkline.
+  final List<int> globalDownloadHistory = [];
+
+  /// Recent 60-second per-task speed samples (download rate, or upload rate while seeding).
+  final Map<int, List<int>> taskSpeedHistory = {};
+
   /// Fires only when [config] actually changes so top-level widgets such as
   /// [MaterialApp] do not rebuild on every task-progress tick.
   final ValueNotifier<AppConfig> configNotifier = ValueNotifier<AppConfig>(AppConfig.defaults());
@@ -263,6 +269,10 @@ class AppState extends ChangeNotifier {
         }
       }
 
+      if (_recordSpeedSamples()) {
+        changed = true;
+      }
+
       if (isAndroid) {
         if (!storageGranted && _tickCount % 4 == 0) {
           await refreshAndroidStorage();
@@ -403,6 +413,68 @@ class AppState extends ChangeNotifier {
     await _syncForeground();
     notifyListeners();
     return env;
+  }
+
+  bool _recordSpeedSamples() {
+    var totalDown = 0;
+    final activeIds = <int>{};
+    var hasActive = false;
+    for (final t in tasks) {
+      activeIds.add(t.id);
+      if (t.isActive) hasActive = true;
+      totalDown += t.downloadRate;
+      final hist = taskSpeedHistory.putIfAbsent(t.id, () => <int>[]);
+      if (t.isActive || hist.isNotEmpty) {
+        hist.add(t.status == 'seeding' ? t.uploadRate : t.downloadRate);
+        if (hist.length > 60) hist.removeAt(0);
+      }
+    }
+    taskSpeedHistory.removeWhere((id, _) => !activeIds.contains(id));
+    if (hasActive || globalDownloadHistory.isNotEmpty) {
+      globalDownloadHistory.add(totalDown);
+      if (globalDownloadHistory.length > 60) globalDownloadHistory.removeAt(0);
+    }
+    return hasActive;
+  }
+
+  int get totalDownloadRate {
+    var total = 0;
+    for (final t in tasks) {
+      total += t.downloadRate;
+    }
+    return total;
+  }
+
+  int get totalUploadRate {
+    var total = 0;
+    for (final t in tasks) {
+      if (t.status == 'seeding' || t.status == 'downloading') {
+        total += t.uploadRate;
+      }
+    }
+    return total;
+  }
+
+  Future<void> pauseAllActive() async {
+    final targets = tasks.where((t) => t.status == 'downloading' || t.status == 'parsing' || t.status == 'seeding').toList();
+    if (targets.isEmpty) return;
+    for (final t in targets) {
+      await api.pauseTask(t.id);
+    }
+    await reloadTasks();
+    await _syncForeground();
+    notifyListeners();
+  }
+
+  Future<void> resumeAllPaused() async {
+    final targets = tasks.where((t) => t.status == 'paused').toList();
+    if (targets.isEmpty) return;
+    for (final t in targets) {
+      await api.resumeTask(t.id);
+    }
+    await reloadTasks();
+    await _syncForeground();
+    notifyListeners();
   }
 
   Future<void> pauseTask(int id) async {

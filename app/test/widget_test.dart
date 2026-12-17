@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:magnet_downloader/src/models.dart';
+import 'package:magnet_downloader/src/ui/file_tree.dart';
 import 'package:magnet_downloader/src/ui/util.dart';
 
 void main() {
@@ -78,5 +79,34 @@ void main() {
     expect(cfg.proxyUrl, 'socks5://127.0.0.1:7890');
     expect(cfg.metaTimeoutSec, 180);
     expect(cfg.hideVpnTip, isTrue);
+  });
+
+  test('parseMagnetPreview validates hex, base32, and invalid links', () {
+    expect(parseMagnetPreview('').empty, isTrue);
+    expect(parseMagnetPreview('https://example.com').errorCode, 'INVALID_SCHEME');
+    expect(
+      parseMagnetPreview('magnet:?xt=urn:btmh:1220abcdef').errorCode,
+      'UNSUPPORTED_HASH',
+    );
+    final ok = parseMagnetPreview(
+      'magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Demo+Movie&tr=udp://a&tr=udp://b',
+    );
+    expect(ok.valid, isTrue);
+    expect(ok.displayName, 'Demo Movie');
+    expect(ok.trackerCount, 2);
+  });
+
+  test('buildFileTree groups nested paths into folders', () {
+    final files = [
+      FileItem(index: 0, path: 'pack/movie.mkv', size: 1000, selected: true, completed: 0),
+      FileItem(index: 1, path: 'pack/Subs/zh.srt', size: 10, selected: true, completed: 0),
+      FileItem(index: 2, path: 'pack/Subs/en.srt', size: 10, selected: false, completed: 0),
+    ];
+    final root = buildFileTree(files);
+    expect(root.children.containsKey('pack'), isTrue);
+    final pack = root.children['pack']!;
+    expect(pack.fileIndices, [0]);
+    expect(pack.children['Subs']!.fileIndices, [1, 2]);
+    expect(pack.allIndices(), [0, 1, 2]);
   });
 }
