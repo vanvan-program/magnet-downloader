@@ -141,7 +141,6 @@ class _HomePageState extends State<HomePage> {
       if (_filter != 'all' && _filter != 'active') _filter = 'all';
       if (newId != null) _selectedId = newId;
     });
-    messenger.showSnackBar(SnackBar(content: Text(L.t(lang, 'added'))));
   }
 
   Future<void> _pasteOmni() async {

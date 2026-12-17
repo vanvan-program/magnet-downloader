@@ -225,6 +225,11 @@ class AppTheme {
           side: BorderSide(color: c.line),
         ),
       ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+        insetPadding: const EdgeInsets.fromLTRB(20, 0, 20, 72),
+      ),
       extensions: [c],
     );
   }
