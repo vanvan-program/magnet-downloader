@@ -19,7 +19,7 @@ jobs:
         run: go vet ./...
       - name: Test (includes loopback magnet download)
         working-directory: core
-        run: go test ./... -count=1 -timeout 180s
+        run: go test -race ./... -count=1 -timeout 180s
 
   windows-e2e:
     runs-on: windows-latest

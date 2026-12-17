@@ -162,6 +162,17 @@ class TaskItem {
     }
     return total;
   }
+
+  /// Estimated remaining seconds while downloading, or null when unknown.
+  int? get etaSeconds {
+    if (status != 'downloading' || downloadRate <= 0) return null;
+    final partial = selectedSize > 0 && selectedSize < totalSize;
+    final total = partial ? selectedSize : totalSize;
+    final done = partial ? selectedDone : downloaded;
+    final remaining = total - done;
+    if (remaining <= 0) return 0;
+    return (remaining / downloadRate).ceil();
+  }
 }
 
 class AppConfig {
@@ -173,6 +184,9 @@ class AppConfig {
     required this.seedTimeLimitMin,
     required this.enableDht,
     required this.enableUpnp,
+    required this.proxyUrl,
+    required this.metaTimeoutSec,
+    required this.hideVpnTip,
     required this.trackers,
     required this.clipboardWatch,
     required this.theme,
@@ -186,6 +200,9 @@ class AppConfig {
   int seedTimeLimitMin;
   bool enableDht;
   bool enableUpnp;
+  String proxyUrl;
+  int metaTimeoutSec;
+  bool hideVpnTip;
   List<String> trackers;
   bool clipboardWatch;
   String theme;
@@ -199,6 +216,9 @@ class AppConfig {
         seedTimeLimitMin: 0,
         enableDht: true,
         enableUpnp: true,
+        proxyUrl: '',
+        metaTimeoutSec: 120,
+        hideVpnTip: false,
         trackers: const [],
         clipboardWatch: true,
         theme: 'system',
@@ -213,6 +233,7 @@ class AppConfig {
         if (t is String) trackers.add(t);
       }
     }
+    final rawTimeout = (json['metaTimeoutSec'] as num?)?.toInt() ?? 120;
     return AppConfig(
       downloadDir: json['downloadDir'] as String? ?? '',
       downloadRateLimit: (json['downloadRateLimit'] as num?)?.toInt() ?? 0,
@@ -221,6 +242,9 @@ class AppConfig {
       seedTimeLimitMin: (json['seedTimeLimitMin'] as num?)?.toInt() ?? 0,
       enableDht: json['enableDht'] != false,
       enableUpnp: json['enableUpnp'] != false,
+      proxyUrl: json['proxyUrl'] as String? ?? '',
+      metaTimeoutSec: rawTimeout > 0 ? rawTimeout : 120,
+      hideVpnTip: json['hideVpnTip'] == true,
       trackers: trackers,
       clipboardWatch: json['clipboardWatch'] != false,
       theme: json['theme'] as String? ?? 'system',

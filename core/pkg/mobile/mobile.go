@@ -29,6 +29,14 @@ func AddTorrentFile(base64Data string, savePath string) string {
 	return api.AddTorrentFile(base64Data, savePath)
 }
 
+// AddTorrentPath creates a task by reading a .torrent file from disk.
+func AddTorrentPath(filePath string, savePath string) string {
+	return api.AddTorrentPath(filePath, savePath)
+}
+
+// RetryTask restarts a failed or stuck-parsing task in place.
+func RetryTask(id int64) string { return api.RetryTask(id) }
+
 // ConfirmTask starts downloading the selected file indices (JSON array string).
 func ConfirmTask(id int64, selectedJSON string) string { return api.ConfirmTask(id, selectedJSON) }
 

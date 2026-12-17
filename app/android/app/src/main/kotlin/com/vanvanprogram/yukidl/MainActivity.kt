@@ -15,6 +15,7 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.util.concurrent.Executors
 import mobile.Mobile
+import org.json.JSONObject
 
 /**
  * Bridges Flutter to the shared Go core (gomobile AAR) and hosts the Android
@@ -174,23 +175,32 @@ class MainActivity : FlutterActivity() {
                 )
             }
         }
-        // 5. Legacy file:// URIs, used by many third-party file managers.
-        try {
-            StrictMode.setVmPolicy(StrictMode.VmPolicy.Builder().build())
-        } catch (_: Throwable) {}
-        val fileUri = Uri.fromFile(File(target))
-        for (mime in listOf("resource/folder", DocumentsContract.Document.MIME_TYPE_DIR, "*/*")) {
-            attempts.add(
-                Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(fileUri, mime)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-            )
-        }
         for (intent in attempts) {
             try {
                 startActivity(intent)
                 return true
+            } catch (_: Throwable) {}
+        }
+        // 5. Legacy file:// URIs, used by many third-party file managers. Only
+        // relax StrictMode temporarily if all safe DocumentsContract intents failed.
+        val prevPolicy = StrictMode.getVmPolicy()
+        try {
+            StrictMode.setVmPolicy(StrictMode.VmPolicy.Builder().build())
+            val fileUri = Uri.fromFile(File(target))
+            for (mime in listOf("resource/folder", DocumentsContract.Document.MIME_TYPE_DIR, "*/*")) {
+                try {
+                    startActivity(
+                        Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(fileUri, mime)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    )
+                    return true
+                } catch (_: Throwable) {}
+            }
+        } finally {
+            try {
+                StrictMode.setVmPolicy(prevPolicy)
             } catch (_: Throwable) {}
         }
         return false
@@ -208,8 +218,7 @@ class MainActivity : FlutterActivity() {
                             val res = try {
                                 dispatch(method, args)
                             } catch (t: Throwable) {
-                                val msg = (t.message ?: t.javaClass.simpleName).replace("\"", "'")
-                                "{\"ok\":false,\"error\":{\"code\":\"NATIVE_ERROR\",\"message\":\"$msg\"}}"
+                                errorJson("NATIVE_ERROR", t.message ?: t.javaClass.simpleName)
                             }
                             runOnUiThread { result.success(res) }
                         }
@@ -221,6 +230,12 @@ class MainActivity : FlutterActivity() {
                     }
                     "stopForeground" -> {
                         CoreService.stop(this)
+                        result.success(null)
+                    }
+                    "updateForegroundNotification" -> {
+                        val title = call.argument<String>("title") ?: getString(R.string.notification_title)
+                        val text = call.argument<String>("text") ?: getString(R.string.notification_text)
+                        CoreService.updateNotification(this, title, text)
                         result.success(null)
                     }
                     "consumeSharedText" -> {
@@ -250,17 +265,34 @@ class MainActivity : FlutterActivity() {
             "extractMagnet" -> Mobile.extractMagnet(str(0))
             "addMagnet" -> Mobile.addMagnet(str(0), str(1))
             "addTorrentFile" -> Mobile.addTorrentFile(str(0), str(1))
+            "addTorrentPath" -> Mobile.addTorrentPath(str(0), str(1))
             "confirmTask" -> Mobile.confirmTask(lng(0), str(1))
             "updateSelection" -> Mobile.updateSelection(lng(0), str(1))
             "pauseTask" -> Mobile.pauseTask(lng(0))
             "resumeTask" -> Mobile.resumeTask(lng(0))
+            "retryTask" -> Mobile.retryTask(lng(0))
             "removeTask" -> Mobile.removeTask(lng(0), args.getOrNull(1) as? Boolean ?: false)
             "listTasks" -> Mobile.listTasks()
             "pollEvents" -> Mobile.pollEvents()
             "getConfig" -> Mobile.getConfig()
             "updateConfig" -> Mobile.updateConfig(str(0))
             "defaultDownloadDir" -> Mobile.defaultDownloadDir()
-            else -> "{\"ok\":false,\"error\":{\"code\":\"UNKNOWN_METHOD\",\"message\":\"$method\"}}"
+            else -> errorJson("UNKNOWN_METHOD", method)
         }
+    }
+
+    private fun errorJson(code: String, message: String): String {
+        val err = JSONObject()
+        err.put("code", code)
+        err.put("message", message)
+        val root = JSONObject()
+        root.put("ok", false)
+        root.put("error", err)
+        return root.toString()
+    }
+
+    override fun onDestroy() {
+        executor.shutdown()
+        super.onDestroy()
     }
 }

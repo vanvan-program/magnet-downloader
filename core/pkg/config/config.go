@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // DefaultTrackers is a small set of well-known public trackers used as a fallback
@@ -48,6 +49,9 @@ type Config struct {
 	SeedTimeLimitMin  int      `json:"seedTimeLimitMin"`  // stop seeding after N minutes, 0 = disabled
 	EnableDHT         bool     `json:"enableDht"`
 	EnableUPnP        bool     `json:"enableUpnp"`
+	ProxyURL          string   `json:"proxyUrl,omitempty"`
+	MetaTimeoutSec    int      `json:"metaTimeoutSec,omitempty"` // seconds, 0 = default (120)
+	HideVpnTip        bool     `json:"hideVpnTip,omitempty"`
 	Trackers          []string `json:"trackers"`
 	TrackersVersion   int      `json:"trackersVersion,omitempty"`
 	SeedingVersion    int      `json:"seedingVersion,omitempty"`
@@ -68,6 +72,9 @@ func Default(downloadDir string) Config {
 		SeedTimeLimitMin: 0,
 		EnableDHT:        true,
 		EnableUPnP:       true,
+		ProxyURL:         "",
+		MetaTimeoutSec:   120,
+		HideVpnTip:       false,
 		Trackers:         append([]string(nil), DefaultTrackers...),
 		TrackersVersion:  trackersVersion,
 		SeedingVersion:   seedingVersion,
@@ -93,6 +100,14 @@ func (c *Config) Normalize() {
 	}
 	if c.SeedTimeLimitMin < 0 {
 		c.SeedTimeLimitMin = 0
+	}
+	c.ProxyURL = strings.TrimSpace(c.ProxyURL)
+	if c.MetaTimeoutSec <= 0 {
+		c.MetaTimeoutSec = 120
+	} else if c.MetaTimeoutSec < 15 {
+		c.MetaTimeoutSec = 15
+	} else if c.MetaTimeoutSec > 600 {
+		c.MetaTimeoutSec = 600
 	}
 	switch c.Theme {
 	case "system", "light", "dark":

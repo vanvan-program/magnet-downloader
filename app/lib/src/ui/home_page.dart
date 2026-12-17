@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app_state.dart';
@@ -158,7 +159,8 @@ class _HomePageState extends State<HomePage> {
                   ? _FatalView(state: s)
                   : Column(
                       children: [
-                        _VpnTipBanner(lang: lang),
+                        if (!s.config.hideVpnTip)
+                          _VpnTipBanner(lang: lang, onDismiss: s.dismissVpnTip),
                         Expanded(
                           child: s.tasks.isEmpty
                               ? _EmptyView(state: s, onAddMagnet: () => _openAdd())
@@ -186,12 +188,13 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
-/// Always-visible reminder: P2P traffic is often throttled or blocked by
+/// Dismissible reminder: P2P traffic is often throttled or blocked by
 /// networks/ISPs unless an accelerator / VPN (proxy) is enabled.
 class _VpnTipBanner extends StatelessWidget {
-  const _VpnTipBanner({required this.lang});
+  const _VpnTipBanner({required this.lang, required this.onDismiss});
 
   final String lang;
+  final VoidCallback onDismiss;
 
   @override
   Widget build(BuildContext context) {
@@ -200,7 +203,7 @@ class _VpnTipBanner extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
       child: Container(
         width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
         decoration: BoxDecoration(
           color: scheme.secondaryContainer.withValues(alpha: 0.7),
           borderRadius: BorderRadius.circular(12),
@@ -208,7 +211,10 @@ class _VpnTipBanner extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(Icons.vpn_lock_rounded, size: 18, color: scheme.onSecondaryContainer),
+            Padding(
+              padding: const EdgeInsets.only(top: 1),
+              child: Icon(Icons.vpn_lock_rounded, size: 18, color: scheme.onSecondaryContainer),
+            ),
             const SizedBox(width: 8),
             Expanded(
               child: Column(
@@ -228,6 +234,14 @@ class _VpnTipBanner extends StatelessWidget {
                   ),
                 ],
               ),
+            ),
+            IconButton(
+              tooltip: L.t(lang, 'dismiss'),
+              icon: Icon(Icons.close_rounded, size: 16, color: scheme.onSecondaryContainer),
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+              onPressed: onDismiss,
             ),
           ],
         ),
@@ -351,6 +365,13 @@ class _TaskCard extends StatelessWidget {
     }
   }
 
+  Future<void> _copyMagnet(BuildContext context) async {
+    if (task.magnet.isEmpty) return;
+    final messenger = ScaffoldMessenger.of(context);
+    await Clipboard.setData(ClipboardData(text: task.magnet));
+    messenger.showSnackBar(SnackBar(content: Text(L.t(state.lang, 'magnetCopied'))));
+  }
+
   Future<void> _openFolder(BuildContext context) => openFolderOrShowDialog(context, state, task.savePath);
 
   Future<void> _openFiles(BuildContext context) async {
@@ -434,6 +455,9 @@ class _TaskCard extends StatelessWidget {
                       case 'retry':
                         await _retry(context);
                         break;
+                      case 'copyMagnet':
+                        await _copyMagnet(context);
+                        break;
                       case 'remove':
                         await _confirmRemove(context);
                         break;
@@ -464,6 +488,11 @@ class _TaskCard extends StatelessWidget {
                       PopupMenuItem(
                         value: 'retry',
                         child: ListTile(leading: const Icon(Icons.refresh_rounded), title: Text(L.t(lang, 'retry')), contentPadding: EdgeInsets.zero),
+                      ),
+                    if (task.magnet.isNotEmpty)
+                      PopupMenuItem(
+                        value: 'copyMagnet',
+                        child: ListTile(leading: const Icon(Icons.link_rounded), title: Text(L.t(lang, 'copyMagnet')), contentPadding: EdgeInsets.zero),
                       ),
                     PopupMenuItem(
                       value: 'remove',
@@ -609,6 +638,8 @@ class _TaskCard extends StatelessWidget {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             primaryStat,
+            if (task.etaSeconds != null)
+              _stat(theme, Icons.schedule_rounded, formatEta(task.etaSeconds!)),
             if (partial) _stat(theme, Icons.inventory_2_outlined, '${L.t(lang, 'totalLabel')} ${formatBytes(task.totalSize)}'),
             if (!isDone && task.status != 'paused') ...[
               _stat(theme, Icons.hub_outlined, '${L.t(lang, 'peers')} ${task.peers}'),

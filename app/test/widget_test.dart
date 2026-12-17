@@ -42,4 +42,41 @@ void main() {
     expect(task.files.single.path, 'demo.bin');
     expect(task.selectedSize, 2048);
   });
+
+  test('formatEta and TaskItem.etaSeconds compute remaining time', () {
+    expect(formatEta(0), '< 1s');
+    expect(formatEta(45), '45s');
+    expect(formatEta(125), '2m 5s');
+    expect(formatEta(3660), '1h 1m');
+
+    final task = TaskItem.fromJson({
+      'id': 1,
+      'infoHash': '0123456789abcdef0123456789abcdef01234567',
+      'name': 'eta.bin',
+      'magnet': 'magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567',
+      'savePath': '/tmp',
+      'status': 'downloading',
+      'totalSize': 10000,
+      'downloaded': 4000,
+      'downloadRate': 1000,
+      'progress': 0.4,
+      'files': [
+        {'index': 0, 'path': 'eta.bin', 'size': 10000, 'selected': true, 'completed': 4000}
+      ],
+      'selected': [0],
+    });
+    expect(task.etaSeconds, 6);
+  });
+
+  test('AppConfig parses proxyUrl, metaTimeoutSec, and hideVpnTip', () {
+    final cfg = AppConfig.fromJson({
+      'downloadDir': '/dl',
+      'proxyUrl': 'socks5://127.0.0.1:7890',
+      'metaTimeoutSec': 180,
+      'hideVpnTip': true,
+    });
+    expect(cfg.proxyUrl, 'socks5://127.0.0.1:7890');
+    expect(cfg.metaTimeoutSec, 180);
+    expect(cfg.hideVpnTip, isTrue);
+  });
 }

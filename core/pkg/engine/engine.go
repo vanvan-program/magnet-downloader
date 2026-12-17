@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/http"
+	"net/url"
 	"os"
 	"sync"
 	"time"
@@ -28,9 +30,43 @@ type Engine struct {
 	downLimiter *rate.Limiter
 	upLimiter   *rate.Limiter
 
-	mu       sync.Mutex
-	samples  map[string]sampleState
-	storages map[*torrent.Torrent]io.Closer
+	mu              sync.Mutex
+	samples         map[string]sampleState
+	storages        map[*torrent.Torrent]io.Closer
+	pieceCompletion storage.PieceCompletion
+}
+
+// FuncPieceCompletion adapts plain get/set callbacks to storage.PieceCompletion
+// without tying engine directly to a specific database package. Close is a no-op
+// because the underlying store outlives individual torrents.
+type FuncPieceCompletion struct {
+	GetFunc func(infoHash string, index int) (complete bool, ok bool, err error)
+	SetFunc func(infoHash string, index int, complete bool) error
+}
+
+func (f FuncPieceCompletion) Get(pk metainfo.PieceKey) (storage.Completion, error) {
+	if f.GetFunc == nil {
+		return storage.Completion{}, nil
+	}
+	complete, ok, err := f.GetFunc(pk.InfoHash.HexString(), pk.Index)
+	return storage.Completion{Complete: complete, Ok: ok}, err
+}
+
+func (f FuncPieceCompletion) Set(pk metainfo.PieceKey, complete bool) error {
+	if f.SetFunc == nil {
+		return nil
+	}
+	return f.SetFunc(pk.InfoHash.HexString(), pk.Index, complete)
+}
+
+func (f FuncPieceCompletion) Close() error { return nil }
+
+// SetPieceCompletion installs a shared persistent piece completion backend used
+// by subsequent Add calls. Passing nil reverts to in-memory tracking.
+func (e *Engine) SetPieceCompletion(pc storage.PieceCompletion) {
+	e.mu.Lock()
+	e.pieceCompletion = pc
+	e.mu.Unlock()
 }
 
 type sampleState struct {
@@ -96,6 +132,11 @@ func Open(cfg config.Config, dataDir string) (*Engine, error) {
 	// require MSE/PE and ISPs that throttle plain BitTorrent still connect.
 	cc.HeaderObfuscationPolicy.Preferred = true
 	cc.HeaderObfuscationPolicy.RequirePreferred = false
+	if cfg.ProxyURL != "" {
+		if u, err := url.Parse(cfg.ProxyURL); err == nil && u.Scheme != "" && u.Host != "" {
+			cc.HTTPProxy = http.ProxyURL(u)
+		}
+	}
 
 	cl, err := torrent.NewClient(cc)
 	if err != nil {
@@ -158,10 +199,16 @@ func (e *Engine) Add(p AddParams) (*torrent.Torrent, error) {
 	// part→final renames ("file already exists") when a finished torrent was
 	// re-added to fetch more files. Completion is kept in memory and rebuilt by
 	// hash-checking existing data when a torrent is (re)opened.
+	e.mu.Lock()
+	pc := e.pieceCompletion
+	e.mu.Unlock()
+	if pc == nil {
+		pc = storage.NewMapPieceCompletion()
+	}
 	st := storage.NewFileOpts(storage.NewFileClientOpts{
 		ClientBaseDir:   p.SavePath,
 		UsePartFiles:    generics.Some(false),
-		PieceCompletion: storage.NewMapPieceCompletion(),
+		PieceCompletion: pc,
 		// Classic read/write IO: mmap preallocates every opened file to its
 		// full length, which would turn a truncated unselected neighbour into a
 		// full-size (sparse) file again.

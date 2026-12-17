@@ -109,3 +109,45 @@ func TestSettings(t *testing.T) {
 		t.Fatalf("got v=%q found=%v err=%v", v, found, err)
 	}
 }
+
+func TestPieceCompletionPersistenceAndCleanup(t *testing.T) {
+	dir := t.TempDir()
+	st, err := Open(filepath.Join(dir, "tasks.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	hash := "fedcba9876543210fedcba9876543210fedcba98"
+	id, err := st.InsertTask(&model.Task{
+		InfoHash: hash,
+		Name:     "pieces.bin",
+		Magnet:   "magnet:?xt=urn:btih:" + hash,
+		SavePath: filepath.Join(dir, "downloads"),
+		Status:   model.StatusDownloading,
+		AddedAt:  Now(),
+		Files:    []model.FileItem{},
+		Selected: []int{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, ok, err := st.GetPieceCompletion(hash, 0); err != nil || ok {
+		t.Fatalf("expected absent piece completion, got ok=%v err=%v", ok, err)
+	}
+	if err := st.SetPieceCompletion(hash, 0, true); err != nil {
+		t.Fatal(err)
+	}
+	if complete, ok, err := st.GetPieceCompletion(hash, 0); err != nil || !ok || !complete {
+		t.Fatalf("expected complete=true ok=true, got complete=%v ok=%v err=%v", complete, ok, err)
+	}
+
+	// Deleting the task must also purge its piece completion records.
+	if err := st.DeleteTask(id); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := st.GetPieceCompletion(hash, 0); err != nil || ok {
+		t.Fatalf("expected piece completion purged on DeleteTask, got ok=%v err=%v", ok, err)
+	}
+}

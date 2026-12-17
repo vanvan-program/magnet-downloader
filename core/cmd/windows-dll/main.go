@@ -42,6 +42,14 @@ func MDAddTorrentFile(base64Data *C.char, savePath *C.char) *C.char {
 	return C.CString(api.AddTorrentFile(C.GoString(base64Data), C.GoString(savePath)))
 }
 
+//export MDAddTorrentPath
+func MDAddTorrentPath(filePath *C.char, savePath *C.char) *C.char {
+	return C.CString(api.AddTorrentPath(C.GoString(filePath), C.GoString(savePath)))
+}
+
+//export MDRetryTask
+func MDRetryTask(id C.longlong) *C.char { return C.CString(api.RetryTask(int64(id))) }
+
 //export MDConfirmTask
 func MDConfirmTask(id C.longlong, selectedJSON *C.char) *C.char {
 	return C.CString(api.ConfirmTask(int64(id), C.GoString(selectedJSON)))

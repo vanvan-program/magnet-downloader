@@ -35,12 +35,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PUBSPEC = ROOT / "app" / "pubspec.yaml"
 APP_INFO = ROOT / "app" / "lib" / "src" / "app_info.dart"
+CORE_API = ROOT / "core" / "pkg" / "api" / "api.go"
 CHANGELOG = ROOT / "CHANGELOG.md"
 
 SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 PUBSPEC_RE = re.compile(r"^version:\s*(\d+\.\d+\.\d+)\+(\d+)\s*$", re.MULTILINE)
 APP_VERSION_RE = re.compile(r"^const String appVersion = '(\d+\.\d+\.\d+)';\s*$", re.MULTILINE)
 APP_BUILD_RE = re.compile(r"^const int appBuild = (\d+);\s*$", re.MULTILINE)
+CORE_VERSION_RE = re.compile(r'^(?:const|var) Version = "(\d+\.\d+\.\d+)"\s*$', re.MULTILINE)
 
 # 次版本与修订号各自最多 99，否则构建号会串位
 MAX_PART = 99
@@ -92,6 +94,13 @@ def write_version(major: int, minor: int, patch: int) -> None:
     if n1 != 1 or n2 != 1:
         raise SystemExit(f"{APP_INFO} 的版本常量替换失败（appVersion {n1} 处，appBuild {n2} 处）")
     APP_INFO.write_text(info, encoding="utf-8")
+
+    if CORE_API.exists():
+        core_api = CORE_API.read_text(encoding="utf-8")
+        core_api, n3 = CORE_VERSION_RE.subn(f'var Version = "{version}"', core_api)
+        if n3 != 1:
+            raise SystemExit(f"{CORE_API} 的 Version 行替换失败（替换了 {n3} 处）")
+        CORE_API.write_text(core_api, encoding="utf-8")
 
 
 def touch_changelog(version: str) -> bool:

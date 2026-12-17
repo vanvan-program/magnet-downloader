@@ -606,3 +606,44 @@ func TestUpdateConfigValidatesDownloadDir(t *testing.T) {
 		t.Fatalf("new download folder was not created: %v", err)
 	}
 }
+
+func TestRetryTaskInPlacePreservesIDAndSavePath(t *testing.T) {
+	base := t.TempDir()
+	mgr, _, dlDir := newDownloader(t, base)
+	mgr.MetaTimeout = 300 * time.Millisecond
+
+	customDir := filepath.Join(base, "custom-save")
+	hash := "abcdef0123456789abcdef0123456789abcdef01"
+	added, err := mgr.AddMagnet("magnet:?xt=urn:btih:"+hash+"&dn=retry.bin", customDir)
+	if err != nil {
+		t.Fatalf("AddMagnet: %v", err)
+	}
+	waitFor(t, 10*time.Second, "metadata timeout", func() bool {
+		g, _ := mgr.Get(added.ID)
+		return g != nil && g.Status == model.StatusError && g.ErrorCode == "METADATA_TIMEOUT"
+	})
+
+	// Change global download dir; Retry must still keep the task's original SavePath and ID.
+	cfg := mgr.Config()
+	cfg.DownloadDir = dlDir
+	if err := mgr.UpdateConfig(cfg); err != nil {
+		t.Fatalf("UpdateConfig: %v", err)
+	}
+
+	retried, err := mgr.Retry(added.ID)
+	if err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	if retried.ID != added.ID {
+		t.Fatalf("Retry changed ID: got %d, want %d", retried.ID, added.ID)
+	}
+	if retried.SavePath != customDir {
+		t.Fatalf("Retry changed SavePath: got %q, want %q", retried.SavePath, customDir)
+	}
+	if retried.Status != model.StatusParsing {
+		t.Fatalf("expected parsing after Retry, got %s", retried.Status)
+	}
+	if mgr.Torrent(added.ID) == nil {
+		t.Fatal("expected live torrent after Retry")
+	}
+}

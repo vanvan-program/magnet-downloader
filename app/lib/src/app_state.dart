@@ -9,9 +9,10 @@ import 'package:path_provider/path_provider.dart';
 
 import 'core_api.dart';
 import 'models.dart';
+import 'ui/util.dart';
 
 /// UI-facing application state. Polls the shared core for task progress and
-/// forwards user actions (add / confirm / pause / resume / remove / settings).
+/// forwards user actions (add / confirm / pause / resume / retry / remove / settings).
 class AppState extends ChangeNotifier {
   AppState(this.api);
 
@@ -19,6 +20,11 @@ class AppState extends ChangeNotifier {
 
   List<TaskItem> tasks = [];
   AppConfig config = AppConfig.defaults();
+
+  /// Fires only when [config] actually changes so top-level widgets such as
+  /// [MaterialApp] do not rebuild on every task-progress tick.
+  final ValueNotifier<AppConfig> configNotifier = ValueNotifier<AppConfig>(AppConfig.defaults());
+
   bool ready = false;
   String? fatalError;
   String? clipboardCandidate;
@@ -43,7 +49,10 @@ class AppState extends ChangeNotifier {
   bool _tickBusy = false;
   int _tickCount = 0;
   bool _fgStarted = false;
+  bool _shuttingDown = false;
   String _lastClipboard = '';
+  String _lastTasksRaw = '';
+  String _lastFgSummary = '';
 
   String get lang => config.language == 'en' ? 'en' : 'zh';
   bool get isAndroid => Platform.isAndroid;
@@ -88,7 +97,7 @@ class AppState extends ChangeNotifier {
           try {
             final f = File(arg);
             if (f.existsSync()) {
-              await addTorrentFile(f.readAsBytesSync());
+              await addTorrentPath(f.path);
             }
           } catch (_) {
             // A bad/unreadable file must not push the app into the fatal screen.
@@ -96,12 +105,26 @@ class AppState extends ChangeNotifier {
         }
       }
       notifyListeners();
-      _timer = Timer.periodic(const Duration(milliseconds: 700), (_) => _tick());
+      // Check clipboard once on launch instead of polling on a timer (which
+      // triggers repeated Android 12+ clipboard access toasts).
+      unawaited(checkClipboardOnResume());
+      _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
     } catch (e) {
       fatalError = '$e';
       ready = true;
       notifyListeners();
     }
+  }
+
+  /// Gracefully shuts down the Go core so pending progress is flushed to disk.
+  Future<void> shutdown() async {
+    if (_shuttingDown) return;
+    _shuttingDown = true;
+    _timer?.cancel();
+    _timer = null;
+    try {
+      await api.shutdown();
+    } catch (_) {}
   }
 
   /// First run: the core defaults to `<dataDir>/downloads`; move it somewhere
@@ -145,17 +168,18 @@ class AppState extends ChangeNotifier {
         await updateConfig({'downloadDir': publicDownloadDir});
       }
     } else {
-      if (appDownloadDir.isNotEmpty && (current == coreDefault || (publicDownloadDir.isNotEmpty && current == publicDownloadDir))) {
+      if (appDownloadDir.isNotEmpty &&
+          (current == coreDefault || (publicDownloadDir.isNotEmpty && current == publicDownloadDir))) {
         await updateConfig({'downloadDir': appDownloadDir});
       }
       needsStoragePrompt = true;
     }
   }
 
-  /// Re-reads Android storage permission state. Called periodically while a
-  /// grant is pending (the user returns from the system settings screen).
+  /// Re-reads Android storage permission state. Called when returning from the
+  /// system settings screen or periodically while permission is not yet granted.
   Future<void> refreshAndroidStorage() async {
-    if (!isAndroid) return;
+    if (!isAndroid || !ready) return;
     final info = await api.storageInfo();
     if (info == null) return;
     final granted = info['granted'] == true;
@@ -187,46 +211,73 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> dismissVpnTip() async {
+    if (config.hideVpnTip) return;
+    await updateConfig({'hideVpnTip': true});
+  }
+
   Future<bool> openFolder(String path) => api.openFolder(path);
 
   Future<void> reloadConfig() async {
     final env = Envelope.parse(await api.getConfig());
     if (env.ok && env.data is Map<String, dynamic>) {
       config = AppConfig.fromJson(env.data as Map<String, dynamic>);
+      configNotifier.value = config;
     }
   }
 
-  Future<void> reloadTasks() async {
-    final env = Envelope.parse(await api.listTasks());
+  /// Fetches the latest task snapshot from the core. Returns true if the
+  /// serialized payload changed since the last fetch.
+  Future<bool> reloadTasks() async {
+    final raw = await api.listTasks();
+    if (raw == _lastTasksRaw) return false;
+    final env = Envelope.parse(raw);
     if (env.ok && env.data is List) {
       final list = <TaskItem>[];
       for (final item in env.data as List) {
         if (item is Map<String, dynamic>) list.add(TaskItem.fromJson(item));
       }
+      _lastTasksRaw = raw;
       tasks = list;
+      return true;
     }
+    return false;
   }
 
   Future<void> _tick() async {
-    if (_tickBusy || !ready || fatalError != null) return;
+    if (_tickBusy || _shuttingDown || !ready || fatalError != null) return;
     _tickBusy = true;
     try {
-      await reloadTasks();
-      final events = Envelope.parse(await api.pollEvents());
-      if (events.ok && events.data is List && (events.data as List).isNotEmpty) {
-        await reloadTasks();
-      }
       _tickCount++;
-      if (_tickCount % 3 == 0) await _checkClipboard();
-      if (isAndroid && _tickCount % 4 == 0) await refreshAndroidStorage();
+      var changed = false;
+
+      final events = Envelope.parse(await api.pollEvents());
+      final hasEvents = events.ok && events.data is List && (events.data as List).isNotEmpty;
+      final hasActive = tasks.any((t) => t.isActive);
+
+      // Poll every second while tasks are active or when core emitted an event;
+      // back off to every 5 seconds when completely idle.
+      if (hasActive || hasEvents || _tickCount % 5 == 0) {
+        if (await reloadTasks()) {
+          changed = true;
+        }
+      }
+
       if (isAndroid) {
+        if (!storageGranted && _tickCount % 4 == 0) {
+          await refreshAndroidStorage();
+        }
         final shared = await api.consumeSharedText();
         if (shared != null && shared.trim().isNotEmpty) {
           clipboardCandidate = shared;
+          changed = true;
         }
       }
+
       await _syncForeground();
-      notifyListeners();
+      if (changed) {
+        notifyListeners();
+      }
     } catch (_) {
       // Keep polling; transient bridge errors should not kill the UI.
     } finally {
@@ -234,8 +285,10 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<void> _checkClipboard() async {
-    if (!config.clipboardWatch) return;
+  /// Checks clipboard once when the app comes to the foreground (or launches).
+  /// Avoids timer-based clipboard polling that triggers Android 12+ privacy toasts.
+  Future<void> checkClipboardOnResume() async {
+    if (!ready || fatalError != null || !config.clipboardWatch) return;
     try {
       final data = await Clipboard.getData(Clipboard.kTextPlain);
       final text = data?.text ?? '';
@@ -243,19 +296,43 @@ class AppState extends ChangeNotifier {
       _lastClipboard = text;
       if (text.toLowerCase().contains('magnet:?')) {
         clipboardCandidate = text;
+        notifyListeners();
       }
     } catch (_) {}
   }
 
   Future<void> _syncForeground() async {
     if (!isAndroid) return;
-    final active = tasks.any((t) => t.isActive);
+    final activeTasks = tasks.where((t) => t.isActive).toList();
+    final active = activeTasks.isNotEmpty;
     if (active && !_fgStarted) {
       _fgStarted = true;
+      _lastFgSummary = '';
       await api.startForeground();
     } else if (!active && _fgStarted) {
       _fgStarted = false;
+      _lastFgSummary = '';
       await api.stopForeground();
+      return;
+    }
+    if (active && _fgStarted) {
+      var totalDown = 0;
+      var totalUp = 0;
+      for (final t in activeTasks) {
+        totalDown += t.downloadRate;
+        totalUp += t.uploadRate;
+      }
+      final title = lang == 'en'
+          ? 'YukiDL · ${activeTasks.length} active'
+          : 'YukiDL · ${activeTasks.length} 个任务进行中';
+      final text = totalDown > 0 || totalUp > 0
+          ? '↓ ${formatSpeed(totalDown)}  ↑ ${formatSpeed(totalUp)}'
+          : (lang == 'en' ? 'Running in background' : '后台运行中');
+      final summary = '$title|$text';
+      if (summary != _lastFgSummary) {
+        _lastFgSummary = summary;
+        await api.updateForegroundNotification(title, text);
+      }
     }
   }
 
@@ -290,9 +367,19 @@ class AppState extends ChangeNotifier {
     return env;
   }
 
-  /// Adds a task from raw .torrent bytes (file picker or file association).
+  /// Adds a task from raw .torrent bytes (used by tests or in-memory sources).
   Future<Envelope> addTorrentFile(Uint8List bytes) async {
     final env = Envelope.parse(await api.addTorrentFile(base64Encode(bytes), config.downloadDir));
+    await reloadTasks();
+    await _syncForeground();
+    notifyListeners();
+    return env;
+  }
+
+  /// Adds a task by letting the Go core read a `.torrent` file directly from
+  /// [filePath], avoiding base64 inflation and Android Binder 1MB limits.
+  Future<Envelope> addTorrentPath(String filePath) async {
+    final env = Envelope.parse(await api.addTorrentPath(filePath, config.downloadDir));
     await reloadTasks();
     await _syncForeground();
     notifyListeners();
@@ -339,9 +426,13 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Restarts a failed or stuck-parsing task in place, preserving its ID and save path.
   Future<Envelope> retryTask(TaskItem task) async {
-    await api.removeTask(task.id, false);
-    return addMagnet(task.magnet);
+    final env = Envelope.parse(await api.retryTask(task.id));
+    await reloadTasks();
+    await _syncForeground();
+    notifyListeners();
+    return env;
   }
 
   Future<Envelope> updateConfig(Map<String, dynamic> patch) async {
@@ -354,6 +445,8 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _timer?.cancel();
+    configNotifier.dispose();
+    api.dispose();
     super.dispose();
   }
 }

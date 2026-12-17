@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
@@ -5,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_state.dart';
 import '../l10n.dart';
+import '../models.dart';
 
 const XTypeGroup _torrentTypeGroup = XTypeGroup(
   label: 'BitTorrent',
@@ -29,15 +31,19 @@ Future<bool> pickAndAddTorrent(BuildContext context, AppState state) async {
   }
   if (file == null) return false;
 
-  Uint8List bytes;
-  try {
-    bytes = await file.readAsBytes();
-  } catch (e) {
-    messenger.showSnackBar(SnackBar(content: Text('$e')));
-    return false;
+  Envelope env;
+  if (file.path.isNotEmpty && File(file.path).existsSync()) {
+    env = await state.addTorrentPath(file.path);
+  } else {
+    Uint8List bytes;
+    try {
+      bytes = await file.readAsBytes();
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('$e')));
+      return false;
+    }
+    env = await state.addTorrentFile(bytes);
   }
-
-  final env = await state.addTorrentFile(bytes);
   if (!env.ok) {
     messenger.showSnackBar(SnackBar(content: Text(L.error(lang, env.code, env.message))));
     return false;

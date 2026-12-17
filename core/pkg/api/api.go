@@ -20,8 +20,10 @@ import (
 	"github.com/vanvan-program/magnet-downloader/core/pkg/task"
 )
 
-// Version is the core version reported to clients.
-const Version = "0.1.0"
+// Version is the core version reported to clients. Overridable via -ldflags.
+var Version = "1.0.0"
+
+const maxTorrentFileBytes = 50 << 20 // 50 MiB safety cap for .torrent files
 
 type app struct {
 	dataDir string
@@ -119,6 +121,10 @@ func Init(dataDir string) string {
 		_ = st.Close()
 		return fail("ENGINE_ERROR", err.Error())
 	}
+	eng.SetPieceCompletion(engine.FuncPieceCompletion{
+		GetFunc: st.GetPieceCompletion,
+		SetFunc: st.SetPieceCompletion,
+	})
 	mgr, err := task.New(eng, st, cfg, cfgPath)
 	if err != nil {
 		_ = eng.Close()
@@ -205,7 +211,51 @@ func AddTorrentFile(base64Data, savePath string) string {
 	if err != nil {
 		return fail("INVALID_ARGUMENT", "torrent data must be base64 encoded")
 	}
+	if len(data) > maxTorrentFileBytes {
+		return fail("INVALID_TORRENT", "torrent file exceeds 50 MB limit")
+	}
 	t, err := a.mgr.AddTorrentFile(data, savePath)
+	if err != nil {
+		return failErr(err)
+	}
+	return ok(t)
+}
+
+// AddTorrentPath adds a task by reading a .torrent file directly from disk,
+// avoiding base64 inflation and mobile Binder IPC size limits.
+func AddTorrentPath(filePath, savePath string) string {
+	a, bad := current()
+	if a == nil {
+		return bad
+	}
+	if filePath == "" {
+		return fail("INVALID_ARGUMENT", "filePath is required")
+	}
+	info, err := os.Stat(filePath)
+	if err != nil {
+		return fail("IO_ERROR", err.Error())
+	}
+	if info.Size() > maxTorrentFileBytes {
+		return fail("INVALID_TORRENT", "torrent file exceeds 50 MB limit")
+	}
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		return fail("IO_ERROR", err.Error())
+	}
+	t, err := a.mgr.AddTorrentFile(data, savePath)
+	if err != nil {
+		return failErr(err)
+	}
+	return ok(t)
+}
+
+// RetryTask restarts a failed or stuck-parsing task in place.
+func RetryTask(id int64) string {
+	a, bad := current()
+	if a == nil {
+		return bad
+	}
+	t, err := a.mgr.Retry(id)
 	if err != nil {
 		return failErr(err)
 	}

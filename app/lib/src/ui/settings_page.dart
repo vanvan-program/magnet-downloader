@@ -1,9 +1,11 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../app_info.dart';
 import '../app_state.dart';
 import '../l10n.dart';
+import '../models.dart';
 import 'util.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -21,6 +23,8 @@ class _SettingsPageState extends State<SettingsPage> {
   late final TextEditingController _uploadLimit;
   late final TextEditingController _seedRatio;
   late final TextEditingController _seedTime;
+  late final TextEditingController _proxyUrl;
+  late final TextEditingController _metaTimeout;
   late final TextEditingController _trackers;
   late bool _dht;
   late bool _upnp;
@@ -40,6 +44,8 @@ class _SettingsPageState extends State<SettingsPage> {
     _uploadLimit = TextEditingController(text: (c.uploadRateLimit ~/ 1024).toString());
     _seedRatio = TextEditingController(text: c.seedRatioLimit.toString());
     _seedTime = TextEditingController(text: c.seedTimeLimitMin.toString());
+    _proxyUrl = TextEditingController(text: c.proxyUrl);
+    _metaTimeout = TextEditingController(text: c.metaTimeoutSec.toString());
     _trackers = TextEditingController(text: c.trackers.join('\n'));
     _dht = c.enableDht;
     _upnp = c.enableUpnp;
@@ -55,8 +61,21 @@ class _SettingsPageState extends State<SettingsPage> {
     _uploadLimit.dispose();
     _seedRatio.dispose();
     _seedTime.dispose();
+    _proxyUrl.dispose();
+    _metaTimeout.dispose();
     _trackers.dispose();
     super.dispose();
+  }
+
+  Future<void> _browseFolder() async {
+    try {
+      final picked = await getDirectoryPath(
+        initialDirectory: _downloadDir.text.trim().isNotEmpty ? _downloadDir.text.trim() : null,
+      );
+      if (picked != null && picked.isNotEmpty && mounted) {
+        setState(() => _downloadDir.text = picked);
+      }
+    } catch (_) {}
   }
 
   Future<void> _openFolder() async {
@@ -77,6 +96,8 @@ class _SettingsPageState extends State<SettingsPage> {
     final uploadKb = int.tryParse(_uploadLimit.text.trim()) ?? 0;
     final ratio = double.tryParse(_seedRatio.text.trim()) ?? 0;
     final seedMin = int.tryParse(_seedTime.text.trim()) ?? 0;
+    final metaTimeout = int.tryParse(_metaTimeout.text.trim()) ?? 120;
+    final proxyUrl = _proxyUrl.text.trim();
     final trackers = _trackers.text
         .split('\n')
         .map((e) => e.trim())
@@ -90,6 +111,8 @@ class _SettingsPageState extends State<SettingsPage> {
       'seedTimeLimitMin': seedMin < 0 ? 0 : seedMin,
       'enableDht': _dht,
       'enableUpnp': _upnp,
+      'proxyUrl': proxyUrl,
+      'metaTimeoutSec': metaTimeout,
       'clipboardWatch': _clipboard,
       'theme': _theme,
       'language': _language,
@@ -104,9 +127,9 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: state,
-      builder: (context, _) {
+    return ValueListenableBuilder<AppConfig>(
+      valueListenable: state.configNotifier,
+      builder: (context, _, _) {
         final lang = state.lang;
         final theme = Theme.of(context);
         return Scaffold(
@@ -135,10 +158,21 @@ class _SettingsPageState extends State<SettingsPage> {
                   decoration: InputDecoration(
                     labelText: L.t(lang, 'downloadDir'),
                     prefixIcon: const Icon(Icons.folder_outlined, size: 20),
-                    suffixIcon: IconButton(
-                      tooltip: L.t(lang, 'openFolder'),
-                      icon: const Icon(Icons.folder_open_rounded, size: 20),
-                      onPressed: _openFolder,
+                    suffixIcon: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (!state.isAndroid)
+                          IconButton(
+                            tooltip: L.t(lang, 'browseFolder'),
+                            icon: const Icon(Icons.create_new_folder_outlined, size: 20),
+                            onPressed: _browseFolder,
+                          ),
+                        IconButton(
+                          tooltip: L.t(lang, 'openFolder'),
+                          icon: const Icon(Icons.folder_open_rounded, size: 20),
+                          onPressed: _openFolder,
+                        ),
+                      ],
                     ),
                     border: const OutlineInputBorder(),
                   ),
@@ -231,7 +265,24 @@ class _SettingsPageState extends State<SettingsPage> {
                   value: _upnp,
                   onChanged: (v) => setState(() => _upnp = v),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _proxyUrl,
+                  style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
+                  decoration: InputDecoration(
+                    labelText: L.t(lang, 'proxyUrl'),
+                    hintText: L.t(lang, 'proxyHint'),
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                _numberField(_metaTimeout, L.t(lang, 'metaTimeout')),
+                const SizedBox(height: 8),
+                Text(
+                  L.t(lang, 'networkRestartHint'),
+                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                ),
+                const SizedBox(height: 12),
                 TextField(
                   controller: _trackers,
                   maxLines: 4,

@@ -51,6 +51,12 @@ CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS piece_completion (
+    info_hash   TEXT NOT NULL,
+    piece_index INTEGER NOT NULL,
+    complete    INTEGER NOT NULL,
+    PRIMARY KEY (info_hash, piece_index)
+);
 `
 
 // Open opens (and migrates) the database at path.
@@ -180,20 +186,57 @@ func (s *Store) taskFiles(taskID int64) ([]model.FileItem, error) {
 	return files, rows.Err()
 }
 
-// DeleteTask removes a task and its files rows.
+// DeleteTask removes a task, its files rows, and any cached piece completion.
 func (s *Store) DeleteTask(id int64) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	var infoHash string
+	_ = tx.QueryRow(`SELECT info_hash FROM tasks WHERE id=?`, id).Scan(&infoHash)
 	if _, err := tx.Exec(`DELETE FROM task_files WHERE task_id=?`, id); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM tasks WHERE id=?`, id); err != nil {
 		return err
 	}
+	if infoHash != "" {
+		if _, err := tx.Exec(`DELETE FROM piece_completion WHERE info_hash=?`, infoHash); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
+}
+
+// GetPieceCompletion reads the persisted completion state for one piece.
+func (s *Store) GetPieceCompletion(infoHash string, index int) (complete bool, ok bool, err error) {
+	var v int
+	err = s.db.QueryRow(`SELECT complete FROM piece_completion WHERE info_hash=? AND piece_index=?`, infoHash, index).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	return v != 0, true, nil
+}
+
+// SetPieceCompletion persists the completion state for one piece.
+func (s *Store) SetPieceCompletion(infoHash string, index int, complete bool) error {
+	v := 0
+	if complete {
+		v = 1
+	}
+	_, err := s.db.Exec(`INSERT INTO piece_completion (info_hash, piece_index, complete) VALUES (?, ?, ?)
+		ON CONFLICT(info_hash, piece_index) DO UPDATE SET complete=excluded.complete`, infoHash, index, v)
+	return err
+}
+
+// DeletePieceCompletion removes all persisted piece completion records for an info hash.
+func (s *Store) DeletePieceCompletion(infoHash string) error {
+	_, err := s.db.Exec(`DELETE FROM piece_completion WHERE info_hash=?`, infoHash)
+	return err
 }
 
 // SaveSetting upserts a key/value pair.

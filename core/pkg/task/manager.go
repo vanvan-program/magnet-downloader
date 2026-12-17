@@ -53,14 +53,13 @@ type runtime struct {
 // New creates a manager and restores persisted tasks into the engine.
 func New(eng *engine.Engine, st *store.Store, cfg config.Config, cfgPath string) (*Manager, error) {
 	m := &Manager{
-		eng:         eng,
-		st:          st,
-		cfg:         cfg,
-		cfgPath:     cfgPath,
-		MetaTimeout: 60 * time.Second,
-		tasks:       make(map[int64]*runtime),
-		stopCh:      make(chan struct{}),
-		doneCh:      make(chan struct{}),
+		eng:     eng,
+		st:      st,
+		cfg:     cfg,
+		cfgPath: cfgPath,
+		tasks:   make(map[int64]*runtime),
+		stopCh:  make(chan struct{}),
+		doneCh:  make(chan struct{}),
 	}
 	list, err := st.ListTasks()
 	if err != nil {
@@ -83,6 +82,7 @@ func New(eng *engine.Engine, st *store.Store, cfg config.Config, cfgPath string)
 				InfoHash:    t.InfoHash,
 				DisplayName: t.Name,
 				Trackers:    mergeTrackers(parseTrackersFromMagnet(t.Magnet), cfg.Trackers),
+				WebSeeds:    parseWebSeedsFromMagnet(t.Magnet),
 				Peers:       parsePeersFromMagnet(t.Magnet),
 				SavePath:    t.SavePath,
 			}); err == nil {
@@ -96,7 +96,9 @@ func New(eng *engine.Engine, st *store.Store, cfg config.Config, cfgPath string)
 				if tor, err := eng.Add(engine.AddParams{
 					InfoHash:    t.InfoHash,
 					DisplayName: t.Name,
-					Trackers:    mergeTrackers(nil, cfg.Trackers),
+					Trackers:    mergeTrackers(parseTrackersFromMagnet(t.Magnet), cfg.Trackers),
+					WebSeeds:    parseWebSeedsFromMagnet(t.Magnet),
+					Peers:       parsePeersFromMagnet(t.Magnet),
 					SavePath:    t.SavePath,
 					InfoBytes:   t.Metainfo,
 				}); err == nil {
@@ -125,6 +127,7 @@ func New(eng *engine.Engine, st *store.Store, cfg config.Config, cfgPath string)
 func (m *Manager) Start() {
 	go m.loop()
 	m.mu.Lock()
+	timeout := m.metaTimeoutLocked()
 	var resumes []*runtime
 	for _, rt := range m.tasks {
 		if rt.task.Status == model.StatusParsing && rt.tor != nil {
@@ -133,11 +136,11 @@ func (m *Manager) Start() {
 	}
 	m.mu.Unlock()
 	for _, rt := range resumes {
-		go m.waitMetadata(rt.task.ID, rt.tor, m.MetaTimeout)
+		go m.waitMetadata(rt.task.ID, rt.tor, timeout)
 	}
 }
 
-// Stop terminates the background sampler.
+// Stop terminates the background sampler and flushes latest task state to disk.
 func (m *Manager) Stop() {
 	m.mu.Lock()
 	if m.closed {
@@ -148,6 +151,29 @@ func (m *Manager) Stop() {
 	close(m.stopCh)
 	m.mu.Unlock()
 	<-m.doneCh
+
+	// Persist the latest in-memory counters so the final 0-5s of progress are not lost.
+	m.mu.Lock()
+	snaps := make([]*model.Task, 0, len(m.tasks))
+	for _, rt := range m.tasks {
+		if rt.tor != nil {
+			snaps = append(snaps, rt.task.Clone())
+		}
+	}
+	m.mu.Unlock()
+	for _, t := range snaps {
+		_ = m.st.UpdateTask(t)
+	}
+}
+
+func (m *Manager) metaTimeoutLocked() time.Duration {
+	if m.MetaTimeout > 0 {
+		return m.MetaTimeout
+	}
+	if m.cfg.MetaTimeoutSec > 0 {
+		return time.Duration(m.cfg.MetaTimeoutSec) * time.Second
+	}
+	return 120 * time.Second
 }
 
 func (m *Manager) loop() {
@@ -221,10 +247,12 @@ func (m *Manager) AddMagnet(raw, savePath string) (*model.Task, error) {
 	}
 	m.tasks[id] = &runtime{task: t, tor: tor}
 	m.emitLocked(model.Event{Type: "task_added", TaskID: id, Task: t.Clone()})
+	timeout := m.metaTimeoutLocked()
+	cp := t.Clone()
 	m.mu.Unlock()
 
-	go m.waitMetadata(id, tor, m.MetaTimeout)
-	return t.Clone(), nil
+	go m.waitMetadata(id, tor, timeout)
+	return cp, nil
 }
 
 // AddTorrentFile adds a task from raw .torrent bytes. Metadata is available
@@ -447,6 +475,7 @@ func (m *Manager) UpdateSelection(id int64, selected []int) (*model.Task, error)
 			InfoHash:    rt.task.InfoHash,
 			DisplayName: rt.task.Name,
 			Trackers:    mergeTrackers(parseTrackersFromMagnet(rt.task.Magnet), m.cfg.Trackers),
+			WebSeeds:    parseWebSeedsFromMagnet(rt.task.Magnet),
 			Peers:       parsePeersFromMagnet(rt.task.Magnet),
 			SavePath:    rt.task.SavePath,
 			InfoBytes:   rt.task.Metainfo,
@@ -557,6 +586,7 @@ func (m *Manager) Resume(id int64) (*model.Task, error) {
 			InfoHash:    rt.task.InfoHash,
 			DisplayName: rt.task.Name,
 			Trackers:    trackers,
+			WebSeeds:    parseWebSeedsFromMagnet(rt.task.Magnet),
 			Peers:       parsePeersFromMagnet(rt.task.Magnet),
 			SavePath:    rt.task.SavePath,
 			InfoBytes:   rt.task.Metainfo,
@@ -577,9 +607,11 @@ func (m *Manager) Resume(id int64) (*model.Task, error) {
 		rt.task.Status = model.StatusParsing
 		_ = m.st.UpdateTask(rt.task)
 		m.emitLocked(model.Event{Type: "task_updated", TaskID: id, Task: rt.task.Clone()})
+		timeout := m.metaTimeoutLocked()
+		tor := rt.tor
 		cp := rt.task.Clone()
 		m.mu.Unlock()
-		go m.waitMetadata(id, rt.tor, m.MetaTimeout)
+		go m.waitMetadata(id, tor, timeout)
 		return cp, nil
 	}
 
@@ -607,6 +639,75 @@ func (m *Manager) Resume(id int64) (*model.Task, error) {
 	m.emitLocked(model.Event{Type: "task_updated", TaskID: id, Task: rt.task.Clone()})
 	cp := rt.task.Clone()
 	m.mu.Unlock()
+	return cp, nil
+}
+
+// Retry restarts a failed (or stuck parsing) task in place, preserving its ID,
+// original save path and list ordering.
+func (m *Manager) Retry(id int64) (*model.Task, error) {
+	m.mu.Lock()
+	rt, ok := m.tasks[id]
+	if !ok {
+		m.mu.Unlock()
+		return nil, ErrNotFound
+	}
+	if rt.task.Status != model.StatusError && rt.task.Status != model.StatusParsing {
+		cp := rt.task.Clone()
+		m.mu.Unlock()
+		return cp, nil
+	}
+	oldTor := rt.tor
+	rt.tor = nil
+	m.mu.Unlock()
+
+	if oldTor != nil {
+		m.eng.Drop(oldTor)
+	}
+
+	m.mu.Lock()
+	rt, ok = m.tasks[id]
+	if !ok {
+		m.mu.Unlock()
+		return nil, ErrNotFound
+	}
+	rt.task.ErrorCode = ""
+	rt.task.ErrorMessage = ""
+	rt.task.CompletedAt = 0
+	tor, err := m.eng.Add(engine.AddParams{
+		InfoHash:    rt.task.InfoHash,
+		DisplayName: rt.task.Name,
+		Trackers:    mergeTrackers(parseTrackersFromMagnet(rt.task.Magnet), m.cfg.Trackers),
+		WebSeeds:    parseWebSeedsFromMagnet(rt.task.Magnet),
+		Peers:       parsePeersFromMagnet(rt.task.Magnet),
+		SavePath:    rt.task.SavePath,
+		InfoBytes:   rt.task.Metainfo,
+	})
+	if err != nil {
+		rt.task.Status = model.StatusError
+		rt.task.ErrorCode = "ENGINE_ERROR"
+		rt.task.ErrorMessage = err.Error()
+		_ = m.st.UpdateTask(rt.task)
+		m.emitLocked(model.Event{Type: "task_error", TaskID: id, Task: rt.task.Clone()})
+		cp := rt.task.Clone()
+		m.mu.Unlock()
+		return cp, nil
+	}
+	rt.tor = tor
+	if tor.Info() != nil {
+		m.applyMetadataLocked(rt)
+		m.emitLocked(model.Event{Type: "metadata", TaskID: id, Task: rt.task.Clone()})
+		cp := rt.task.Clone()
+		m.mu.Unlock()
+		return cp, nil
+	}
+	rt.task.Status = model.StatusParsing
+	_ = m.st.UpdateTask(rt.task)
+	m.emitLocked(model.Event{Type: "task_updated", TaskID: id, Task: rt.task.Clone()})
+	timeout := m.metaTimeoutLocked()
+	cp := rt.task.Clone()
+	m.mu.Unlock()
+
+	go m.waitMetadata(id, tor, timeout)
 	return cp, nil
 }
 
@@ -689,15 +790,19 @@ func deleteTaskFiles(t *model.Task) {
 
 // Tick samples active tasks once. It is called by the background loop and by tests.
 func (m *Manager) Tick() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	now := time.Now()
+	var toDrop []*torrent.Torrent
+	var toCleanup []*model.Task
+	var toSave []*model.Task
+
+	m.mu.Lock()
 	for _, rt := range m.tasks {
 		t, tor := rt.task, rt.tor
 		if tor == nil || tor.Info() == nil {
 			continue
 		}
 		changed := false
+		forceSave := false
 
 		// Completion is measured over the selected files only.
 		files := tor.Files()
@@ -754,8 +859,15 @@ func (m *Manager) Tick() {
 		switch t.Status {
 		case model.StatusDownloading:
 			if wantedTotal > 0 && wantedDone >= wantedTotal {
-				m.finishDownloadLocked(rt, now)
+				dropTor, cleanupSnap := m.finishDownloadLocked(rt, now)
+				if dropTor != nil {
+					toDrop = append(toDrop, dropTor)
+				}
+				if cleanupSnap != nil {
+					toCleanup = append(toCleanup, cleanupSnap)
+				}
 				changed = true
+				forceSave = true
 			}
 		case model.StatusSeeding:
 			if m.seedLimitReachedLocked(t, now) {
@@ -763,19 +875,37 @@ func (m *Manager) Tick() {
 				t.Status = model.StatusDone
 				t.Seeding = false
 				t.CompletedAt = now.Unix()
+				t.DownloadRate = 0
+				t.UploadRate = 0
+				rt.tor = nil
+				toDrop = append(toDrop, tor)
 				changed = true
+				forceSave = true
 				m.emitLocked(model.Event{Type: "task_updated", TaskID: t.ID, Task: t.Clone()})
 			}
 		}
 
-		if changed && now.Sub(rt.lastSave) >= 5*time.Second {
-			_ = m.st.UpdateTask(t)
+		if forceSave || (changed && now.Sub(rt.lastSave) >= 5*time.Second) {
 			rt.lastSave = now
+			toSave = append(toSave, t.Clone())
 		}
+	}
+	m.mu.Unlock()
+
+	// Perform blocking engine teardown, file cleanup and DB writes outside m.mu
+	// so UI polling and user commands never stall behind a torrent Drop.
+	for _, tor := range toDrop {
+		m.eng.Drop(tor)
+	}
+	for _, snap := range toCleanup {
+		cleanupUnselectedParts(snap)
+	}
+	for _, snap := range toSave {
+		_ = m.st.UpdateTask(snap)
 	}
 }
 
-func (m *Manager) finishDownloadLocked(rt *runtime, now time.Time) {
+func (m *Manager) finishDownloadLocked(rt *runtime, now time.Time) (dropTor *torrent.Torrent, cleanupSnap *model.Task) {
 	t, tor := rt.task, rt.tor
 	t.Progress = 1
 	if m.cfg.SeedRatioLimit > 0 || m.cfg.SeedTimeLimitMin > 0 {
@@ -784,7 +914,7 @@ func (m *Manager) finishDownloadLocked(rt *runtime, now time.Time) {
 		// so drop those once the selected files are done. Close cached writers
 		// first: on Windows an open handle would make the delete fail.
 		_ = tor.CloseWriters()
-		cleanupUnselectedParts(t)
+		cleanupSnap = t.Clone()
 		t.Status = model.StatusSeeding
 		t.Seeding = true
 		t.SeedStartedAt = now.Unix()
@@ -801,12 +931,12 @@ func (m *Manager) finishDownloadLocked(rt *runtime, now time.Time) {
 		// Release the torrent and its storage (file writers, completion DB)
 		// before cleaning up stray part files: on Windows an open writer would
 		// make the delete fail, and a finished task no longer needs the client.
-		m.eng.Drop(tor)
 		rt.tor = nil
-		cleanupUnselectedParts(t)
+		dropTor = tor
+		cleanupSnap = t.Clone()
 	}
-	_ = m.st.UpdateTask(t)
 	m.emitLocked(model.Event{Type: "task_updated", TaskID: t.ID, Task: t.Clone()})
+	return dropTor, cleanupSnap
 }
 
 func (m *Manager) seedLimitReachedLocked(t *model.Task, now time.Time) bool {
@@ -961,6 +1091,13 @@ func parseTrackersFromMagnet(raw string) []string {
 func parsePeersFromMagnet(raw string) []string {
 	if info, err := magnet.Parse(raw); err == nil {
 		return info.Peers
+	}
+	return nil
+}
+
+func parseWebSeedsFromMagnet(raw string) []string {
+	if info, err := magnet.Parse(raw); err == nil {
+		return info.WebSeeds
 	}
 	return nil
 }
