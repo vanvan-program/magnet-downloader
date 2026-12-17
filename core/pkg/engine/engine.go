@@ -40,8 +40,9 @@ type Engine struct {
 // without tying engine directly to a specific database package. Close is a no-op
 // because the underlying store outlives individual torrents.
 type FuncPieceCompletion struct {
-	GetFunc func(infoHash string, index int) (complete bool, ok bool, err error)
-	SetFunc func(infoHash string, index int, complete bool) error
+	GetFunc    func(infoHash string, index int) (complete bool, ok bool, err error)
+	SetFunc    func(infoHash string, index int, complete bool) error
+	DeleteFunc func(infoHash string, index int) error
 }
 
 func (f FuncPieceCompletion) Get(pk metainfo.PieceKey) (storage.Completion, error) {
@@ -52,11 +53,17 @@ func (f FuncPieceCompletion) Get(pk metainfo.PieceKey) (storage.Completion, erro
 	return storage.Completion{Complete: complete, Ok: ok}, err
 }
 
-func (f FuncPieceCompletion) Set(pk metainfo.PieceKey, complete bool) error {
+func (f FuncPieceCompletion) Set(pk metainfo.PieceKey, complete generics.Option[bool]) error {
+	if !complete.Ok {
+		if f.DeleteFunc == nil {
+			return nil
+		}
+		return f.DeleteFunc(pk.InfoHash.HexString(), pk.Index)
+	}
 	if f.SetFunc == nil {
 		return nil
 	}
-	return f.SetFunc(pk.InfoHash.HexString(), pk.Index, complete)
+	return f.SetFunc(pk.InfoHash.HexString(), pk.Index, complete.Value)
 }
 
 func (f FuncPieceCompletion) Close() error { return nil }

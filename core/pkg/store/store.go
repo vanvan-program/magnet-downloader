@@ -233,6 +233,12 @@ func (s *Store) SetPieceCompletion(infoHash string, index int, complete bool) er
 	return err
 }
 
+// DeletePieceCompletionKey removes the persisted completion state for one piece.
+func (s *Store) DeletePieceCompletionKey(infoHash string, index int) error {
+	_, err := s.db.Exec(`DELETE FROM piece_completion WHERE info_hash=? AND piece_index=?`, infoHash, index)
+	return err
+}
+
 // DeletePieceCompletion removes all persisted piece completion records for an info hash.
 func (s *Store) DeletePieceCompletion(infoHash string) error {
 	_, err := s.db.Exec(`DELETE FROM piece_completion WHERE info_hash=?`, infoHash)

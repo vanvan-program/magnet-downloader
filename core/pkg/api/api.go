@@ -122,8 +122,9 @@ func Init(dataDir string) string {
 		return fail("ENGINE_ERROR", err.Error())
 	}
 	eng.SetPieceCompletion(engine.FuncPieceCompletion{
-		GetFunc: st.GetPieceCompletion,
-		SetFunc: st.SetPieceCompletion,
+		GetFunc:    st.GetPieceCompletion,
+		SetFunc:    st.SetPieceCompletion,
+		DeleteFunc: st.DeletePieceCompletionKey,
 	})
 	mgr, err := task.New(eng, st, cfg, cfgPath)
 	if err != nil {
