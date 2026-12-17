@@ -252,7 +252,11 @@ void main() {
     await tester.tap(find.byType(Checkbox).at(1));
     await tester.pump(const Duration(milliseconds: 150));
     await tester.tap(find.text('下载所选文件'));
-    await tester.pump(const Duration(milliseconds: 600));
+    final closeDeadline = DateTime.now().add(const Duration(seconds: 10));
+    while (DateTime.now().isBefore(closeDeadline)) {
+      await tester.pump(const Duration(milliseconds: 250));
+      if (find.text('文件列表').evaluate().isEmpty) break;
+    }
     expect(find.text('文件列表'), findsNothing, reason: 'dialog should close after applying');
 
     // Wait until b.bin is complete (status goes downloading -> done).
