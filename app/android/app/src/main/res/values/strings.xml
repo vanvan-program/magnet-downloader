@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">YukiDL</string>
+    <string name="notification_channel_name">下载任务</string>
+    <string name="notification_title">YukiDL 正在后台下载</string>
+    <string name="notification_text">点击返回应用查看进度</string>
+</resources>

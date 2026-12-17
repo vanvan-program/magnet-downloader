@@ -1,0 +1,146 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to build (e.g. v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+
+      - name: Build Go core DLL (c-shared, static)
+        working-directory: core
+        shell: bash
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          mkdir -p ../build/windows
+          go build -ldflags "-s -w -extldflags '-static'" -buildmode=c-shared -o ../build/windows/mdcore.dll ./cmd/windows-dll
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.50.3"
+
+      - name: Build Flutter Windows app
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter build windows --release
+
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          $tag = "${{ github.event.inputs.version || github.ref_name }}"
+          $env:APP_VERSION = $tag.TrimStart('v')
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "build\windows\installer.iss"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/YukiDL-Windows-Setup-*.exe
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK
+        run: |
+          sdkmanager "ndk;28.2.13676358" "platforms;android-36" "build-tools;36.0.0"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Install gomobile
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Bind Go core to Android AAR
+        working-directory: core
+        run: |
+          gomobile init
+          mkdir -p ../app/android/app/libs
+          gomobile bind -ldflags "-checklinkname=0" -target=android/arm64 -androidapi 24 -o ../app/android/app/libs/mdcore.aar ./pkg/mobile
+
+      - name: Bundle libc++_shared.so (required by libgojni.so)
+        run: |
+          mkdir -p app/android/app/src/main/jniLibs/arm64-v8a
+          cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" \
+             app/android/app/src/main/jniLibs/arm64-v8a/libc++_shared.so
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.50.3"
+
+      - name: Build Flutter Android APK (arm64)
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter build apk --release --target-platform android-arm64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: app/build/app/outputs/flutter-apk/app-release.apk
+
+  publish:
+    needs: [windows, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          path: dist
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: android
+          path: dist
+
+      - name: Collect assets, latest.json and checksums
+        run: |
+          TAG="${{ github.event.inputs.version || github.ref_name }}"
+          bash build/collect_release.sh "$TAG"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.version || github.ref_name }}
+          name: ${{ github.event.inputs.version || github.ref_name }}
+          files: dist/*
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}

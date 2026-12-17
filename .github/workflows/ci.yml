@@ -1,0 +1,66 @@
+name: ci
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+      - name: Vet
+        working-directory: core
+        run: go vet ./...
+      - name: Test (includes loopback magnet download)
+        working-directory: core
+        run: go test ./... -count=1 -timeout 180s
+
+  windows-e2e:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+      - name: Install MinGW
+        run: choco install mingw -y --no-progress
+      - name: Build core DLL and local seeder helper
+        working-directory: core
+        shell: bash
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          mkdir -p ../build/windows ../build/tools
+          go build -ldflags "-s -w -extldflags '-static'" -buildmode=c-shared -o ../build/windows/mdcore.dll ./cmd/windows-dll
+          go build -o ../build/tools/seedhelper.exe ./cmd/seedhelper
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.50.3"
+      - name: Windows E2E (real app UI + core DLL + local seeder)
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter test integration_test/download_flow_test.dart -d windows
+
+  app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.50.3"
+      - name: Analyze and test shared UI
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test

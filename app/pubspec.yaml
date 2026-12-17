@@ -1,0 +1,27 @@
+name: magnet_downloader
+description: "YukiDL - a lightweight magnet link downloader for Windows and Android"
+publish_to: 'none'
+
+version: 1.0.0+10000
+
+environment:
+  sdk: ^3.14.3
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  ffi: ^2.1.4
+  file_selector: ^1.0.3
+  path: ^1.9.1
+  path_provider: ^2.1.5
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  integration_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

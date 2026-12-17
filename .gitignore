@@ -1,0 +1,31 @@
+# local toolchains / dev helpers
+tools/
+build/tools/
+
+# release artifacts
+dist/
+
+# Go build outputs
+core/*.test
+core/bin/
+
+# Windows core DLL + generated header (built locally / in CI)
+build/windows/*.dll
+build/windows/*.h
+
+# Flutter / Dart
+app/.dart_tool/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/build/
+app/windows/flutter/ephemeral/
+app/android/.gradle/
+app/android/build/
+app/android/local.properties
+app/android/app/libs/
+app/android/app/src/main/jniLibs/
+
+# IDE
+*.iml
+.idea/
+.vscode/
