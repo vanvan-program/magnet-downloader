@@ -617,7 +617,7 @@ class _TaskDetailPanelState extends State<TaskDetailPanel> {
                 ),
               ),
             ),
-            if (trailing != null) trailing,
+            ?trailing,
           ],
         ),
       );
