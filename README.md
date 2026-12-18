@@ -1,5 +1,7 @@
 <div align="center">
 
+简体中文 | [繁體中文](README.zh-TW.md) | [English](README.en.md)
+
 <img src="assets/icon/app_icon.png" alt="YukiDL" width="88" height="88" />
 
 # YukiDL
