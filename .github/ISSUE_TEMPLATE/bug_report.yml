@@ -1,0 +1,44 @@
+name: Bug 反馈 / Bug Report
+description: 反馈程序崩溃、无法解析、下载异常或界面问题
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 使用平台 / Platform
+      options:
+        - Windows (x64)
+        - Android (arm64-v8a)
+    validations:
+      required: true
+
+  - type: input
+    id: app_version
+    attributes:
+      label: YukiDL 版本号 / App Version
+      placeholder: 例如 v1.2.0
+    validations:
+      required: true
+
+  - type: input
+    id: os_version
+    attributes:
+      label: 系统版本 / OS Version
+      placeholder: 例如 Windows 11 24H2 / Android 15 (MIUI / OneUI / 原生)
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述与复现步骤 / Description & Steps
+      placeholder: 请描述具体表现、操作步骤，以及是否开启了代理/VPN
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 截图或补充信息（可选）
+      placeholder: 可粘贴报错信息、截图，或说明是否为特定磁链/种子文件触发

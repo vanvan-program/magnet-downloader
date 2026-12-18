@@ -144,11 +144,34 @@ jobs:
           TAG="${{ github.event.inputs.version || github.ref_name }}"
           bash build/collect_release.sh "$TAG"
 
+      - name: Extract release notes from CHANGELOG.md
+        run: |
+          TAG="${{ github.event.inputs.version || github.ref_name }}"
+          VERSION="${TAG#v}"
+          python3 - "$VERSION" <<'PY' > /tmp/release_notes.md
+          import re, sys
+          from pathlib import Path
+
+          version = sys.argv[1]
+          text = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          m = re.search(rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)", text, re.M | re.S)
+          if m and m.group(1).strip():
+              print(f"## YukiDL v{version}\n")
+              print(m.group(1).strip())
+              print("\n---\n")
+              print("### 安装包说明\n")
+              print(f"- **Windows（64 位）**：下载 `YukiDL-Windows-Setup-v{version}-x64.exe` 运行安装。")
+              print(f"- **Android（arm64-v8a）**：下载 `YukiDL-Android-v{version}-arm64-v8a.apk` 安装。")
+              print("- **完整性校验**：可使用 `SHA256SUMS.txt` 校验下载文件。")
+          PY
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.inputs.version || github.ref_name }}
           name: ${{ github.event.inputs.version || github.ref_name }}
           files: dist/*
+          body_path: /tmp/release_notes.md
+          append_body: false
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}
